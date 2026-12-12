@@ -1,0 +1,55 @@
+#!/bin/sh
+set -eu
+
+project_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+client="$project_dir/client"
+
+if [ "${1:-}" = '--integrated' ]; then
+    client="$project_dir/integrated/client"
+    shift
+fi
+
+if [ ! -x "$client" ]; then
+    printf '%s\n' '먼저 메신저 클라이언트를 빌드하세요.' >&2
+    exit 1
+fi
+
+ibus_address() {
+    env -u IBUS_ADDRESS ibus address 2>/dev/null || true
+}
+
+ibus_engine() {
+    case "$1" in
+        unix:*) timeout 2 env IBUS_ADDRESS="$1" ibus engine 2>/dev/null || true ;;
+    esac
+}
+
+if ! command -v ibus >/dev/null 2>&1; then
+    printf '%s\n' 'Ubuntu에 ibus, ibus-gtk3, ibus-hangul 패키지를 설치하세요.' >&2
+    exit 1
+fi
+
+address=$(ibus_address)
+if [ -z "$(ibus_engine "$address")" ]; then
+    ibus-daemon --daemonize --xim --panel=disable --emoji-extension=disable
+    for attempt in 1 2 3 4 5 6 7 8 9 10; do
+        address=$(ibus_address)
+        if [ -n "$(ibus_engine "$address")" ]; then
+            break
+        fi
+        sleep .2
+    done
+fi
+
+if [ "$(ibus_engine "$address")" != hangul ]; then
+    timeout 5 env IBUS_ADDRESS="$address" ibus engine hangul >/dev/null 2>&1 || true
+fi
+
+if [ "$(ibus_engine "$address")" != hangul ]; then
+    printf '%s\n' 'IBus 한글 엔진에 연결하지 못했습니다.' >&2
+    exit 1
+fi
+
+exec env -u WAYLAND_DISPLAY GDK_BACKEND=x11 GTK_IM_MODULE=ibus \
+    XMODIFIERS=@im=ibus IBUS_ADDRESS="$address" IBUS_ENABLE_SYNC_MODE=1 \
+    "$client" "$@"
